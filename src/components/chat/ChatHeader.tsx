@@ -37,6 +37,7 @@ interface ChatHeaderProps {
   onToggleBlock?: () => void;
   isFilteringStarred?: boolean;
   onToggleStarredFilter?: () => void;
+  liveTypingUsers?: Record<string, boolean>;
 }
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({
@@ -55,6 +56,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onToggleBlock,
   isFilteringStarred = false,
   onToggleStarredFilter,
+  liveTypingUsers = {},
 }) => {
   const [otherUser, setOtherUser] = useState<UserProfile | null>(null);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -111,9 +113,9 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   }, [chat.id, chat.type, currentUser.uid]);
 
   // Check if anyone else in the chat is typing
-  const isTyping = Object.entries(chat.typingUsers || {}).some(
-    ([uid, typing]) => uid !== currentUser.uid && typing
-  );
+  const isTyping =
+    Object.entries(chat.typingUsers || {}).some(([uid, typing]) => uid !== currentUser.uid && typing) ||
+    Object.entries(liveTypingUsers || {}).some(([uid, typing]) => uid !== currentUser.uid && typing);
 
   const isContact = Boolean(otherUser && (!currentUser.deletedContactUids?.includes(otherUser.uid)));
   const isPhotoHidden = chat.type === 'direct' && Boolean(

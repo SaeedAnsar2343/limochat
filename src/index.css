@@ -140,12 +140,12 @@
 }
 
 @keyframes scale-in {
-  0% { transform: scale(0.94); opacity: 0; }
-  100% { transform: scale(1); opacity: 1; }
+  0% { transform: scale(0.92) translateY(4px); opacity: 0; }
+  100% { transform: scale(1) translateY(0); opacity: 1; }
 }
 
 .animate-scale-in {
-  animation: scale-in 0.15s ease-out forwards;
+  animation: scale-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes fade-in {
@@ -154,7 +154,107 @@
 }
 
 .animate-fade-in {
-  animation: fade-in 0.15s ease-out forwards;
+  animation: fade-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes slide-down {
+  0% { transform: translateY(-100%); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+
+.animate-slide-down {
+  animation: slide-down 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes slide-up-spring {
+  0% { transform: translateY(16px) scale(0.97); opacity: 0; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.animate-slide-up {
+  animation: slide-up-spring 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes sheet-up {
+  0% { transform: translateY(40px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+
+.animate-sheet-up {
+  animation: sheet-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes drawer-in-right {
+  0% { transform: translateX(32px); opacity: 0; }
+  100% { transform: translateX(0); opacity: 1; }
+}
+
+.animate-drawer-in-right {
+  animation: drawer-in-right 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes msg-in-right {
+  0% { transform: translate3d(14px, 10px, 0) scale(0.94); opacity: 0; }
+  100% { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+}
+
+.animate-msg-in-out {
+  transform-origin: bottom right;
+  animation: msg-in-right 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes msg-in-left {
+  0% { transform: translate3d(-14px, 10px, 0) scale(0.94); opacity: 0; }
+  100% { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+}
+
+.animate-msg-in-in {
+  transform-origin: bottom left;
+  animation: msg-in-left 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes typing-dot-wave {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-5px); opacity: 1; }
+}
+
+.animate-typing-dot {
+  animation: typing-dot-wave 1.3s ease-in-out infinite;
+}
+
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+.animate-float-slow {
+  animation: float-slow 3.2s ease-in-out infinite;
+}
+
+@keyframes reaction-pop {
+  0% { transform: scale(0.6); opacity: 0; }
+  65% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.animate-reaction-pop {
+  animation: reaction-pop 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-scale-in,
+  .animate-fade-in,
+  .animate-slide-down,
+  .animate-slide-up,
+  .animate-sheet-up,
+  .animate-drawer-in-right,
+  .animate-msg-in-out,
+  .animate-msg-in-in,
+  .animate-typing-dot,
+  .animate-float-slow,
+  .animate-reaction-pop {
+    animation: none !important;
+  }
 }
 
 /* Prevent touch callouts on mobile for messages */

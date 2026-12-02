@@ -77,6 +77,10 @@ interface ChatContextType {
   markChatAsRead: (chatId: string) => Promise<void>;
   markChatAsUnread: (chatId: string) => Promise<void>;
   setTyping: (isTyping: boolean) => void;
+  typingUsers: Record<string, boolean>;
+  editMessage: (messageId: string, newText: string) => Promise<void>;
+  forwardMessages: (msgs: Message[], targetChats: Chat[]) => Promise<void>;
+  pinMessage: (message: Message | null) => Promise<void>;
   updateGroupPermissions: (chatId: string, permissions: GroupPermissions) => Promise<void>;
   showAlertNotice: (title: string, description: string, variant?: 'danger' | 'warning' | 'primary', confirmText?: string) => void;
   exportChat: (chatId: string, format?: 'txt' | 'json') => Promise<void>;
@@ -132,6 +136,8 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [messages, setMessages] = useState<Message[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
   const [replyingTo, setReplyingTo] = useState<QuotedMessage | null>(null);
+  const [typingUsers, setTypingUsers] = useState<Record<string, boolean>>({});
+  const typingTimeoutsRef = React.useRef<Record<string, any>>({});
 
   // In-App Modern Notice Popup Modal (Replaces browser alert)
   const [appNotice, setAppNotice] = useState<{
@@ -582,6 +588,12 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
           } catch {}
           return;
         }
+        if (update.id === '__pinned_message_update__') {
+          const nextPin = update.pinnedMessageUpdate || null;
+          setActiveChat(prev => prev && prev.id === activeChat.id ? { ...prev, pinnedMessage: nextPin } : prev);
+          setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, pinnedMessage: nextPin } : c));
+          return;
+        }
         if (update.isDeletedPermanently) {
           setMessages((prev) => {
             const updated = prev.filter((m) => m.id !== update.id);
@@ -602,6 +614,32 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
+    // 3b. Ephemeral real-time typing indicator subscription
+    setTypingUsers({});
+    const unsubTyping = RealtimeCoordinator.subscribeToTyping(activeChat.id, (uid, isTyping) => {
+      if (uid === currentUser?.uid) return;
+      if (typingTimeoutsRef.current[uid]) {
+        clearTimeout(typingTimeoutsRef.current[uid]);
+      }
+      setTypingUsers(prev => {
+        if (!isTyping) {
+          const copy = { ...prev };
+          delete copy[uid];
+          return copy;
+        }
+        return { ...prev, [uid]: true };
+      });
+      if (isTyping) {
+        typingTimeoutsRef.current[uid] = setTimeout(() => {
+          setTypingUsers(prev => {
+            const copy = { ...prev };
+            delete copy[uid];
+            return copy;
+          });
+        }, 4500);
+      }
+    });
+
     // 4. Firestore snapshot listener as backup / secondary sync
     const messagesRef = collection(db, 'chats', activeChat.id, 'messages');
     const q = query(messagesRef, orderBy('timestamp', 'asc'));
@@ -609,6 +647,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsubscribeFirestore = onSnapshot(q, (snapshot) => {
       const msgList: Message[] = [];
 
+      const unreadIdsToMark: string[] = [];
       snapshot.forEach((docSnap) => {
         const msg = { id: docSnap.id, ...docSnap.data() } as Message;
         if (!msg.deletedForUsers?.includes(currentUser?.uid || '')) {
@@ -621,15 +660,19 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }
 
-        // Live Read Receipt: mark incoming messages as read in Firestore
+        // Live Read Receipt: mark incoming messages as read in Firestore & Supabase
         if (currentUser && msg.senderId !== currentUser.uid && msg.status !== 'read') {
           if (currentUser.privacy?.readReceipts !== false) {
+            unreadIdsToMark.push(msg.id);
             updateDoc(doc(db, 'chats', activeChat.id, 'messages', msg.id), {
               status: 'read'
             }).catch(() => {});
           }
         }
       });
+      if (unreadIdsToMark.length > 0) {
+        RealtimeCoordinator.markMessagesAsRead(activeChat.id, unreadIdsToMark).catch(() => {});
+      }
 
       if (msgList.length > 0) {
         setMessages((prev) => {
@@ -691,6 +734,9 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       unsubscribeFirestore();
       unsubLive();
+      unsubTyping();
+      Object.values(typingTimeoutsRef.current).forEach(clearTimeout);
+      typingTimeoutsRef.current = {};
     };
   }, [activeChat?.id, currentUser?.uid]);
 
@@ -825,6 +871,8 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ? now + (activeChat.disappearingDuration || currentUser.preferences?.disappearingDuration || 0) * 3600 * 1000
         : undefined,
       callStatus: extra?.callStatus,
+      isForwarded: extra?.isForwarded,
+      forwardedFrom: extra?.forwardedFrom,
     };
 
     // Update local state and sound immediately
@@ -1308,6 +1356,131 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         starredBy: updated
       });
     } catch {}
+  };
+
+  const editMessage = async (messageId: string, newText: string) => {
+    if (!activeChat || !currentUser) return;
+    const trimmed = newText.trim();
+    if (!trimmed) return;
+    const targetMsg = messages.find(m => m.id === messageId);
+    if (!targetMsg || targetMsg.senderId !== currentUser.uid) return;
+
+    const editedAt = Date.now();
+    setMessages(prev => {
+      const updated = prev.map(m =>
+        m.id === messageId ? { ...m, text: trimmed, isEdited: true, editedAt } : m
+      );
+      try {
+        localStorage.setItem(`limochat_msgs_${activeChat.id}`, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+
+    // Update lastMessage preview if this was the latest message
+    const isLatest = messages.length > 0 && messages[messages.length - 1].id === messageId;
+    if (isLatest) {
+      setChats(prev => prev.map(c =>
+        c.id === activeChat.id && c.lastMessage
+          ? { ...c, lastMessage: { ...c.lastMessage, text: trimmed } }
+          : c
+      ));
+    }
+
+    await RealtimeCoordinator.editMessage(activeChat.id, messageId, trimmed, editedAt).catch(() => {});
+  };
+
+  const forwardMessages = async (msgsToForward: Message[], targetChats: Chat[]) => {
+    if (!currentUser || msgsToForward.length === 0 || targetChats.length === 0) return;
+
+    for (const targetChat of targetChats) {
+      for (let i = 0; i < msgsToForward.length; i++) {
+        const orig = msgsToForward[i];
+        const now = Date.now() + i;
+        const msgId = `msg_fwd_${now}_${Math.random().toString(36).slice(2, 7)}`;
+
+        const fwdMsg: Message = {
+          id: msgId,
+          chatId: targetChat.id,
+          senderId: currentUser.uid,
+          senderName: currentUser.displayName || 'User',
+          senderPhoto: currentUser.photoURL || '',
+          text: orig.text || '',
+          type: orig.type || 'text',
+          mediaUrl: orig.mediaUrl || '',
+          mediaDuration: orig.mediaDuration || 0,
+          fileName: orig.fileName || '',
+          fileSize: orig.fileSize || '',
+          status: 'delivered',
+          timestamp: now,
+          quotedMessage: null,
+          isDeletedForEveryone: false,
+          deletedForUsers: [],
+          starredBy: [],
+          isForwarded: true,
+          forwardedFrom: orig.senderName,
+        };
+
+        // If forwarding into current active chat, append immediately
+        if (activeChat?.id === targetChat.id) {
+          setMessages(prev => {
+            const updated = [...prev, fwdMsg];
+            try {
+              localStorage.setItem(`limochat_msgs_${targetChat.id}`, JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+        }
+
+        const unreadMap = { ...(targetChat.unreadCount || {}) };
+        (targetChat.participants || []).forEach(pid => {
+          if (pid !== currentUser.uid) {
+            unreadMap[pid] = (unreadMap[pid] || 0) + 1;
+          }
+        });
+
+        await RealtimeCoordinator.persistAndBroadcastMessage(targetChat.id, fwdMsg, {
+          participants: targetChat.participants,
+          name: targetChat.name,
+          avatar: targetChat.avatar,
+          type: targetChat.type,
+          unreadCount: unreadMap,
+        }).catch(() => {});
+
+        try {
+          await setDoc(doc(db, 'chats', targetChat.id, 'messages', msgId), sanitizeData(fwdMsg), { merge: true });
+          await setDoc(doc(db, 'chats', targetChat.id), sanitizeData({
+            updatedAt: now,
+            lastMessage: {
+              text: fwdMsg.text || (fwdMsg.type === 'image' ? '📷 Photo' : fwdMsg.type === 'voice' ? '🎤 Voice message' : '📎 Attachment'),
+              senderId: currentUser.uid,
+              timestamp: now,
+              type: fwdMsg.type,
+              status: 'delivered',
+            },
+            unreadCount: unreadMap,
+          }), { merge: true });
+        } catch {}
+      }
+    }
+
+    soundEngine.playMessageSent();
+  };
+
+  const pinMessage = async (message: Message | null) => {
+    if (!activeChat || !currentUser) return;
+    const pinnedMeta = message ? {
+      id: message.id,
+      text: message.text || (message.type === 'image' ? '📷 Photo' : message.type === 'voice' ? '🎤 Voice message' : message.type === 'video' ? '🎬 Video' : '📎 Attachment'),
+      senderId: message.senderId,
+      senderName: message.senderName || 'User',
+      type: message.type,
+      pinnedAt: Date.now(),
+      pinnedBy: currentUser.uid,
+    } : null;
+
+    setActiveChat(prev => prev && prev.id === activeChat.id ? { ...prev, pinnedMessage: pinnedMeta } : prev);
+    setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, pinnedMessage: pinnedMeta } : c));
+    await RealtimeCoordinator.pinChatMessage(activeChat.id, pinnedMeta).catch(() => {});
   };
 
   const clearChatHistory = async (chatId: string) => {
@@ -1946,6 +2119,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         markChatAsRead,
         markChatAsUnread,
         setTyping,
+        typingUsers,
+        editMessage,
+        forwardMessages,
+        pinMessage,
         updateGroupPermissions,
         showAlertNotice,
         exportChat,

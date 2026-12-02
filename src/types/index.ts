@@ -192,6 +192,20 @@ export type Message = {
   callStatus?: 'missed' | 'ended' | 'declined';
   reactions?: { emoji: string; userId: string; userName: string }[];
   expiresAt?: number;
+  isEdited?: boolean;
+  editedAt?: number;
+  isForwarded?: boolean;
+  forwardedFrom?: string;
+};
+
+export type PinnedMessageMeta = {
+  id: string;
+  text: string;
+  senderId: string;
+  senderName: string;
+  type?: MessageType;
+  pinnedAt: number;
+  pinnedBy: string;
 };
 
 export type ChatType = 'direct' | 'group' | 'announcement';
@@ -234,6 +248,7 @@ export type Chat = {
   tags?: string[]; // 'favourites'
   permissions?: GroupPermissions;
   disappearingDuration?: number;
+  pinnedMessage?: PinnedMessageMeta | null;
   memberJoinedAt?: { [uid: string]: number };
   memberHistoryRestricted?: { [uid: string]: boolean };
   createdAt: number;

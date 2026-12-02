@@ -292,19 +292,19 @@ const MainLayout: React.FC = () => {
           ) : (
             /* Desktop Empty State (WhatsApp Web Style) */
             <div className="flex-1 flex flex-col items-center justify-center bg-[#222e35]/30 border-l border-[#222e35] p-8 text-center select-none whatsapp-bg">
-              <div className="w-24 h-24 rounded-3xl bg-gradient-to-tr from-[#005c4b] to-[#00a884] flex items-center justify-center shadow-2xl mb-6 shadow-[#00a884]/20 animate-fade-in">
+              <div className="w-24 h-24 rounded-3xl bg-gradient-to-tr from-[#005c4b] to-[#00a884] flex items-center justify-center shadow-2xl mb-6 shadow-[#00a884]/25 animate-float-slow">
                 <MessageSquare className="w-12 h-12 text-white" />
               </div>
 
-              <h2 className="text-2xl font-bold text-white mb-2 tracking-tight">
+              <h2 className="text-2xl font-bold text-white mb-2 tracking-tight animate-slide-up">
                 LimoChat for Web & Desktop
               </h2>
 
-              <p className="text-sm text-[#8696a0] max-w-md leading-relaxed mb-8">
+              <p className="text-sm text-[#8696a0] max-w-md leading-relaxed mb-8 animate-fade-in">
                 Send and receive messages with WhatsApp-grade privacy. Connect using your private <strong className="text-[#00a884] font-mono">+991</strong> virtual number, host HD audio/video group calls, and organize communities.
               </p>
 
-              <div className="flex items-center gap-2 text-xs text-[#8696a0] border border-[#2e3b44] bg-[#111b21] px-4 py-2 rounded-full shadow-sm">
+              <div className="flex items-center gap-2 text-xs text-[#8696a0] border border-white/10 bg-[#111b21]/90 backdrop-blur-md px-4 py-2 rounded-full shadow-lg animate-fade-in">
                 <Lock className="w-3.5 h-3.5 text-[#00a884]" />
                 <span>End-to-End Encrypted Peer-to-Peer Calls & Messages</span>
               </div>

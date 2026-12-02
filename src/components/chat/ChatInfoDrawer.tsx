@@ -619,7 +619,7 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 md:static md:w-96 md:h-full w-full h-full bg-[#111b21] md:border-l border-[#2e3b44] flex flex-col flex-shrink-0 animate-slide-left overflow-y-auto contact-info-drawer select-none shadow-2xl">
+    <div className="fixed inset-0 z-50 md:static md:w-96 md:h-full w-full h-full bg-[#111b21] md:border-l border-[#2e3b44] flex flex-col flex-shrink-0 animate-drawer-in-right overflow-y-auto contact-info-drawer select-none shadow-2xl">
       {/* Top Header */}
       <div className="pt-safe mobile-header-safe min-h-16 px-4 bg-[#202c33] flex items-center justify-between border-b border-[#2e3b44] drawer-header flex-shrink-0 sticky top-0 z-30">
         <div className="flex items-center gap-3">

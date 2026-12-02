@@ -9,8 +9,9 @@ import { ChatInfoDrawer } from './ChatInfoDrawer';
 import { ReportMessageModal } from './ReportMessageModal';
 import { MediaViewerModal } from './MediaViewerModal';
 import { JumpToDateModal } from './JumpToDateModal';
+import { ForwardModal } from './ForwardModal';
 import { Message, UserProfile } from '../../types';
-import { Ban, X, Star, Copy, Trash2, AlertTriangle, RotateCcw, Search, ChevronUp, ChevronDown, Calendar } from 'lucide-react';
+import { Ban, X, Star, Copy, Trash2, AlertTriangle, RotateCcw, Search, ChevronUp, ChevronDown, Calendar, Forward, Pin, UploadCloud } from 'lucide-react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 
@@ -20,11 +21,15 @@ interface ChatWindowProps {
 
 export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
   const { 
+    chats,
     activeChat, 
     messages, 
     replyingTo, 
     setReplyingTo, 
     sendMessage, 
+    editMessage,
+    forwardMessages,
+    pinMessage,
     deleteMessageForEveryone, 
     deleteMessageForMe, 
     deleteMessagesBulk,
@@ -32,6 +37,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
     clearChatHistory,
     deleteChat,
     setTyping,
+    typingUsers,
     wallpaper,
     markChatAsRead
   } = useChat();
@@ -40,6 +46,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
   const { startCall } = useCall();
   const [showInfo, setShowInfo] = useState(false);
   const [otherUser, setOtherUser] = useState<UserProfile | null>(null);
+  const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+  const [forwardingMessages, setForwardingMessages] = useState<Message[] | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [externalDroppedFile, setExternalDroppedFile] = useState<File | null>(null);
 
   // Multi-selection state
   const [isSelectionMode, setIsSelectionMode] = useState(false);
@@ -106,12 +116,42 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
     return () => unsub();
   }, [otherUid]);
 
-  // Reset selection mode, info drawer, and settings when activeChat changes
+  // Reset selection mode, info drawer, and edit/search state when activeChat changes
   useEffect(() => {
     setIsSelectionMode(false);
     setSelectedMessageIds([]);
     setShowInfo(false);
+    setEditingMessage(null);
+    setForwardingMessages(null);
+    setIsSearchingMessages(false);
+    setSearchQuery('');
+    setShowStarredFilter(false);
   }, [activeChat?.id]);
+
+  // Global Keyboard Shortcuts inside active chat (Ctrl/Cmd+F search, Esc to close bars)
+  useEffect(() => {
+    const handleGlobalKeys = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setIsSearchingMessages(true);
+      } else if (e.key === 'Escape') {
+        if (forwardingMessages) setForwardingMessages(null);
+        else if (isSearchingMessages) {
+          setIsSearchingMessages(false);
+          setSearchQuery('');
+        } else if (isSelectionMode) {
+          setIsSelectionMode(false);
+          setSelectedMessageIds([]);
+        } else if (editingMessage) {
+          setEditingMessage(null);
+        } else if (replyingTo) {
+          setReplyingTo(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeys);
+    return () => window.removeEventListener('keydown', handleGlobalKeys);
+  }, [forwardingMessages, isSearchingMessages, isSelectionMode, editingMessage, replyingTo, setReplyingTo]);
 
   // Mark chat as read when opened/viewing
   useEffect(() => {
@@ -278,13 +318,55 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
     'blurred-mesh': 'bg-gradient-to-tr from-[#005c4b]/30 via-[#111b21] to-[#1e1b4b]/40 backdrop-blur-2xl wallpaper-mesh',
   };
 
+  const handleRequestEditLast = () => {
+    const lastMine = [...messages]
+      .reverse()
+      .find((m) => m.senderId === currentUser?.uid && m.type === 'text' && !m.isDeletedForEveryone);
+    if (lastMine) {
+      setReplyingTo(null);
+      setEditingMessage(lastMine);
+    }
+  };
+
   return (
-    <div className="flex-1 flex h-full overflow-hidden relative">
+    <div
+      className="flex-1 flex h-full overflow-hidden relative"
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          setIsDraggingFile(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setIsDraggingFile(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDraggingFile(false);
+        const file = e.dataTransfer?.files?.[0];
+        if (file && !isBlocked) {
+          setExternalDroppedFile(file);
+        }
+      }}
+    >
+      {/* Drag & Drop Media Overlay */}
+      {isDraggingFile && !isBlocked && (
+        <div className="absolute inset-0 z-50 bg-[#0b141a]/80 backdrop-blur-md border-2 border-dashed border-[#00a884] rounded-2xl m-3 flex flex-col items-center justify-center pointer-events-none animate-fade-in">
+          <div className="w-16 h-16 rounded-3xl bg-[#00a884]/20 border border-[#00a884]/50 flex items-center justify-center text-[#00a884] mb-3 animate-bounce-small">
+            <UploadCloud className="w-8 h-8" />
+          </div>
+          <p className="text-base font-bold text-white">Drop file to share</p>
+          <p className="text-xs text-[#8696a0] mt-1">Photos, videos & documents supported</p>
+        </div>
+      )}
+
       {/* Main Chat Flow */}
       <div className="flex-1 flex flex-col h-full min-w-0">
         {/* Selection Header Mode vs Normal Chat Header */}
         {isSelectionMode ? (
-          <div className="h-16 px-4 bg-[#202c33] border-b border-[#2e3b44] flex items-center justify-between select-none z-10 animate-fade-in">
+          <div className="h-16 px-4 bg-[#202c33] border-b border-[#2e3b44] flex items-center justify-between select-none z-10 animate-slide-down">
             <div className="flex items-center gap-3">
               <button
                 type="button"
@@ -300,6 +382,21 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
             </div>
 
             <div className="flex items-center gap-1 sm:gap-2 text-[#8696a0]">
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedMsgs.length > 0) {
+                    setForwardingMessages(selectedMsgs);
+                    handleExitSelectionMode();
+                  }
+                }}
+                disabled={selectedMessageIds.length === 0}
+                className="p-2.5 rounded-full hover:text-blue-400 hover:bg-[#2a3942] transition cursor-pointer disabled:opacity-30"
+                title="Forward selected"
+              >
+                <Forward className="w-5 h-5" />
+              </button>
+
               <button
                 type="button"
                 onClick={handleStarSelected}
@@ -348,6 +445,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
             onDeleteChat={isSupportChat ? undefined : () => setShowDeleteChatConfirm(true)}
             isFilteringStarred={showStarredFilter}
             onToggleStarredFilter={() => setShowStarredFilter(!showStarredFilter)}
+            liveTypingUsers={typingUsers}
             onToggleBlock={isSupportChat ? undefined : () => {
               if (otherUid) {
                 if (isBlockedByMe) {
@@ -431,9 +529,43 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
           </div>
         )}
 
+        {/* Pinned Message Banner */}
+        {activeChat.pinnedMessage && (
+          <div
+            onClick={() => jumpToMessage(activeChat.pinnedMessage!.id)}
+            className="bg-[#182229]/95 backdrop-blur-xl border-b border-white/[0.08] px-3 sm:px-4 py-2 flex items-center justify-between gap-2.5 cursor-pointer hover:bg-[#202c33]/90 transition animate-slide-down z-10 select-none"
+            title="Click to jump to pinned message"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-1.5 rounded-lg bg-[#00a884]/15 text-[#00a884] flex-shrink-0">
+                <Pin className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#00a884]">
+                  Pinned Message • {activeChat.pinnedMessage.senderName}
+                </div>
+                <div className="text-xs text-[#e9edef] truncate">
+                  {activeChat.pinnedMessage.text}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                pinMessage(null);
+              }}
+              className="p-1.5 rounded-full text-[#8696a0] hover:text-white hover:bg-white/10 transition cursor-pointer flex-shrink-0"
+              title="Unpin message"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Starred Messages Filter Active Banner */}
         {showStarredFilter && (
-          <div className="bg-[#182229] border-b border-[#2e3b44] px-4 py-2 flex items-center justify-between text-xs text-amber-400 select-none animate-fade-in z-10">
+          <div className="bg-[#182229] border-b border-[#2e3b44] px-4 py-2 flex items-center justify-between text-xs text-amber-400 select-none animate-slide-down z-10">
             <div className="flex items-center gap-2">
               <Star className="w-4 h-4 fill-amber-400" />
               <span>Filtered: Showing {displayMessages.length} starred {displayMessages.length === 1 ? 'message' : 'messages'}</span>
@@ -451,9 +583,35 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
         {/* Messages with Custom Wallpaper */}
         <div className={`flex-1 flex flex-col overflow-hidden ${wallpaperClasses[wallpaper] || 'whatsapp-bg'}`}>
           <MessageList
+            chatId={activeChat.id}
             messages={displayMessages}
             currentUser={currentUser}
-            onReply={handleReply}
+            isSupportChat={isSupportChat}
+            pinnedMessageId={activeChat.pinnedMessage?.id || null}
+            typingUsers={typingUsers}
+            searchQuery={isSearchingMessages ? searchQuery : ''}
+            activeSearchMessageId={
+              isSearchingMessages && searchMatches.length > 0
+                ? searchMatches[activeMatchIndex] || null
+                : null
+            }
+            onReply={(msg) => {
+              setEditingMessage(null);
+              handleReply(msg);
+            }}
+            onEdit={(msg) => {
+              setReplyingTo(null);
+              setEditingMessage(msg);
+            }}
+            onForward={(msg) => setForwardingMessages([msg])}
+            onPin={(msg) => {
+              if (activeChat.pinnedMessage?.id === msg.id) {
+                pinMessage(null);
+              } else {
+                pinMessage(msg);
+              }
+            }}
+            onQuickSend={(text) => sendMessage(text, 'text')}
             onDeleteForEveryone={deleteMessageForEveryone}
             onDeleteForMe={deleteMessageForMe}
             onToggleStar={toggleStarMessage}
@@ -504,6 +662,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
             <MessageInput
               replyingTo={replyingTo}
               onClearReply={() => setReplyingTo(null)}
+              editingMessage={editingMessage}
+              onCancelEdit={() => setEditingMessage(null)}
+              onSaveEdit={editMessage}
+              onRequestEditLast={handleRequestEditLast}
+              externalDroppedFile={externalDroppedFile}
+              onClearExternalDroppedFile={() => setExternalDroppedFile(null)}
               onSendMessage={sendMessage}
               onTyping={setTyping}
             />
@@ -671,6 +835,18 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack }) => {
           </div>
         </div>
       )}
+      {/* Forward Message Modal */}
+      {forwardingMessages && (
+        <ForwardModal
+          isOpen={true}
+          onClose={() => setForwardingMessages(null)}
+          messagesToForward={forwardingMessages}
+          chats={chats}
+          currentUser={currentUser}
+          onForward={forwardMessages}
+        />
+      )}
+
       {/* Central Viewport-Level Report Message Modal */}
       {reportingMessage && (
         <ReportMessageModal

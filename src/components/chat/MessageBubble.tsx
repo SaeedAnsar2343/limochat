@@ -23,7 +23,10 @@ import {
   CheckSquare,
   Heart,
   Flag,
-  Clock
+  Clock,
+  Pencil,
+  Forward,
+  Pin
 } from 'lucide-react';
 import { Message, UserProfile } from '../../types';
 import { formatTime, formatDuration } from '../../utils/formatters';
@@ -59,6 +62,14 @@ interface MessageBubbleProps {
   isTranslatePickerOpen?: boolean;
   onOpenTranslatePicker?: () => void;
   onReportMessage?: (message: Message) => void;
+  onEdit?: (message: Message) => void;
+  onForward?: (message: Message) => void;
+  onPin?: (message: Message) => void;
+  isPinned?: boolean;
+  isFirstInGroup?: boolean;
+  isLastInGroup?: boolean;
+  searchQuery?: string;
+  isActiveSearchMatch?: boolean;
   onViewMedia?: (media: {
     url: string;
     type: 'image' | 'video' | 'file';
@@ -92,13 +103,23 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   isTranslatePickerOpen = false,
   onOpenTranslatePicker,
   onReportMessage,
+  onEdit,
+  onForward,
+  onPin,
+  isPinned = false,
+  isFirstInGroup = true,
+  isLastInGroup = true,
+  searchQuery = '',
+  isActiveSearchMatch = false,
   onViewMedia,
 }) => {
   const showBlueTicks = currentUser?.privacy?.readReceipts !== false;
   const [showHeartPop, setShowHeartPop] = useState(false);
   const [dragOffset, setDragOffset] = useState(0);
   const [openUpwards, setOpenUpwards] = useState(false);
+  const [copiedFeedback, setCopiedFeedback] = useState(false);
   const threeDotsRef = useRef<HTMLDivElement | null>(null);
+  const isFreshOnMountRef = useRef<boolean>(Date.now() - (message.timestamp || 0) < 5000);
 
   // Screen adaptive placement: check if menu needs to flip upwards
   useEffect(() => {
@@ -281,7 +302,34 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           );
         }
 
-        return <span key={partIdx}>{part}</span>;
+        const renderPlainWithSearch = (textSegment: string, keyBase: number) => {
+          const q = searchQuery.trim();
+          if (!q) return <span key={keyBase}>{textSegment}</span>;
+          const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const splitParts = textSegment.split(new RegExp(`(${escaped})`, 'gi'));
+          return (
+            <span key={keyBase}>
+              {splitParts.map((sp, i) =>
+                sp.toLowerCase() === q.toLowerCase() ? (
+                  <mark
+                    key={i}
+                    className={`px-0.5 rounded ${
+                      isActiveSearchMatch
+                        ? 'bg-amber-400 text-black font-semibold'
+                        : 'bg-[#00a884]/40 text-white'
+                    }`}
+                  >
+                    {sp}
+                  </mark>
+                ) : (
+                  sp
+                )
+              )}
+            </span>
+          );
+        };
+
+        return renderPlainWithSearch(part, partIdx);
       });
 
       return (
@@ -476,9 +524,13 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     <div
       id={`msg-${message.id}`}
       onClick={isSelectionMode ? () => onToggleSelect?.(message.id) : undefined}
-      className={`group flex items-end gap-2 my-1 px-3 w-full transition-all select-none no-callout ${
+      className={`group flex items-end gap-2 ${isLastInGroup ? 'mb-1.5' : 'mb-0.5'} ${isFirstInGroup ? 'mt-1.5' : 'mt-0.5'} px-3 w-full transition-colors select-none no-callout ${
         isMe ? 'justify-end' : 'justify-start'
       } ${isSelected ? 'bg-[#00a884]/15 py-1 rounded-xl' : ''} ${
+        isActiveSearchMatch ? 'ring-2 ring-amber-400/70 bg-amber-400/10 py-1 rounded-2xl' : ''
+      } ${
+        isFreshOnMountRef.current ? (isMe ? 'animate-msg-in-out' : 'animate-msg-in-in') : ''
+      } ${
         isSelectionMode ? 'cursor-pointer' : ''
       } ${isAnyMenuOpenForThisMessage ? 'z-40 relative' : 'z-0 relative'}`}
       onTouchStart={handleTouchStart}
@@ -492,6 +544,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       }}
       style={{
         transform: `translateX(${dragOffset}px)`,
+        transition: dragOffset === 0 ? 'transform 0.25s cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
         WebkitTouchCallout: 'none',
         WebkitUserSelect: 'none',
         userSelect: 'none'
@@ -525,14 +578,20 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
       {/* Bubble Container */}
       <div
-        className={`relative max-w-[88%] sm:max-w-[75%] md:max-w-[65%] rounded-2xl px-3.5 py-2 text-sm shadow-md transition select-none ${
+        className={`relative max-w-[88%] sm:max-w-[75%] md:max-w-[65%] rounded-2xl px-3.5 py-2 text-sm shadow-md transition-all select-none ${
           isMe
-            ? 'bg-[#005c4b] text-[#e9edef] rounded-br-xs message-bubble-out'
-            : 'bg-[#202c33] text-[#e9edef] rounded-bl-xs message-bubble-in'
+            ? `bg-[#005c4b] text-[#e9edef] ${isLastInGroup ? 'rounded-br-xs' : ''} message-bubble-out`
+            : `bg-[#202c33] text-[#e9edef] ${isLastInGroup ? 'rounded-bl-xs' : ''} message-bubble-in`
         } ${message.isDeletedForEveryone ? 'italic opacity-75' : ''} ${
           reactionCounts.length > 0 ? 'pb-3.5 mb-2.5' : ''
-        }`}
+        } ${copiedFeedback ? 'ring-2 ring-[#00a884]' : ''}`}
       >
+        {copiedFeedback && (
+          <div className="absolute -top-7 right-2 px-2 py-0.5 rounded-full bg-[#00a884] text-white text-[10px] font-bold shadow-lg animate-scale-in z-30">
+            Copied!
+          </div>
+        )}
+
         {/* Heart Pop Animation on Double Tap */}
         {showHeartPop && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-30">
@@ -540,8 +599,16 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           </div>
         )}
 
+        {/* Forwarded Label */}
+        {message.isForwarded && !message.isDeletedForEveryone && (
+          <div className="flex items-center gap-1 text-[11px] italic text-white/60 mb-1">
+            <Forward className="w-3 h-3" />
+            <span>Forwarded</span>
+          </div>
+        )}
+
         {/* Sender Name in Group */}
-        {!isMe && message.senderName && (
+        {!isMe && isFirstInGroup && message.senderName && (
           <div className="text-xs font-semibold text-[#53bdeb] mb-0.5 truncate">
             {message.senderName}
           </div>
@@ -986,7 +1053,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         {/* Timestamp, Star & Status Checkmarks - Hidden if image/video with corner overlay */}
         {((message.type !== 'image' && message.type !== 'video') || (message.text && message.text.trim() !== '')) && (
         <div className="flex items-center justify-end gap-1 text-[11px] text-[#8696a0] mt-1 float-right ml-3 select-none">
+          {isPinned && <span title="Pinned message"><Pin className="w-3 h-3 text-[#00a884] mr-0.5" /></span>}
           {isStarred && <Star className="w-3 h-3 text-amber-400 fill-amber-400 mr-0.5" />}
+          {message.isEdited && !message.isDeletedForEveryone && (
+            <span className="text-[10px] italic opacity-75 mr-0.5">Edited</span>
+          )}
           <span>{formatTime(message.timestamp)}</span>
 
           {/* Delivery & Read Status Ticks (for current user's sent messages) */}
@@ -1032,7 +1103,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 reactToMessage(message.id, myReaction.emoji);
               }
             }}
-            className={`absolute -bottom-3.5 ${isMe ? 'right-2' : 'left-2'} z-10 flex items-center gap-1 px-2 py-0.5 rounded-full text-xs shadow-md border cursor-pointer transition select-none ${
+            className={`absolute -bottom-3.5 ${isMe ? 'right-2' : 'left-2'} z-10 flex items-center gap-1 px-2 py-0.5 rounded-full text-xs shadow-md border cursor-pointer transition hover:scale-105 active:scale-95 animate-reaction-pop select-none ${
               reactionCounts.some(r => r.hasReacted) 
                 ? 'bg-[#025142] border-[#00a884] text-white' 
                 : 'bg-[#202c33] border-[#2e3b44] text-[#e9edef] hover:bg-[#2a3942]'
@@ -1151,6 +1222,45 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       <span>Reply</span>
                     </button>
 
+                    {isMe && !message.isDeletedForEveryone && message.type === 'text' && onEdit && (
+                      <button
+                        onClick={() => {
+                          onEdit(message);
+                          onCloseAnyMenu?.();
+                        }}
+                        className="w-full px-3.5 py-2 text-left hover:bg-[#182229] flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Edit message</span>
+                      </button>
+                    )}
+
+                    {!message.isDeletedForEveryone && onForward && (
+                      <button
+                        onClick={() => {
+                          onForward(message);
+                          onCloseAnyMenu?.();
+                        }}
+                        className="w-full px-3.5 py-2 text-left hover:bg-[#182229] flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Forward className="w-3.5 h-3.5 text-blue-400" />
+                        <span>Forward</span>
+                      </button>
+                    )}
+
+                    {!message.isDeletedForEveryone && onPin && (
+                      <button
+                        onClick={() => {
+                          onPin(message);
+                          onCloseAnyMenu?.();
+                        }}
+                        className="w-full px-3.5 py-2 text-left hover:bg-[#182229] flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Pin className={`w-3.5 h-3.5 ${isPinned ? 'text-amber-400' : 'text-[#00a884]'}`} />
+                        <span>{isPinned ? 'Unpin message' : 'Pin message'}</span>
+                      </button>
+                    )}
+
                     {onEnterSelectionMode && (
                       <button
                         onClick={() => {
@@ -1198,6 +1308,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     <button
                       onClick={() => {
                         navigator.clipboard.writeText(message.text || '');
+                        setCopiedFeedback(true);
+                        setTimeout(() => setCopiedFeedback(false), 1400);
                         onCloseAnyMenu?.();
                       }}
                       className="w-full px-3.5 py-2 text-left hover:bg-[#182229] flex items-center gap-2.5 cursor-pointer"
@@ -1271,7 +1383,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             onClick={onCloseAnyMenu}
           />
 
-          <div className="relative z-50 w-full max-w-sm flex flex-col gap-2.5 animate-scale-in">
+          <div className="relative z-50 w-full max-w-sm flex flex-col gap-2.5 animate-sheet-up sm:animate-scale-in">
             {/* Top: Floating Quick Reactions Pill */}
             <div className="flex items-center justify-around py-2.5 px-3 bg-[#202c33]/95 backdrop-blur-2xl border border-[#2e3b44] rounded-full shadow-2xl">
               {QUICK_EMOJIS.map((emoji) => (
@@ -1311,6 +1423,48 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 <span className="font-medium">Reply</span>
               </button>
 
+              {isMe && !message.isDeletedForEveryone && message.type === 'text' && onEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onEdit(message);
+                    onCloseAnyMenu?.();
+                  }}
+                  className="w-full px-4 py-3 flex items-center gap-3 hover:bg-[#182229] active:bg-[#182229] transition text-left cursor-pointer"
+                >
+                  <Pencil className="w-4 h-4 text-emerald-400" />
+                  <span className="font-medium">Edit message</span>
+                </button>
+              )}
+
+              {!message.isDeletedForEveryone && onForward && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onForward(message);
+                    onCloseAnyMenu?.();
+                  }}
+                  className="w-full px-4 py-3 flex items-center gap-3 hover:bg-[#182229] active:bg-[#182229] transition text-left cursor-pointer"
+                >
+                  <Forward className="w-4 h-4 text-blue-400" />
+                  <span className="font-medium">Forward</span>
+                </button>
+              )}
+
+              {!message.isDeletedForEveryone && onPin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPin(message);
+                    onCloseAnyMenu?.();
+                  }}
+                  className="w-full px-4 py-3 flex items-center gap-3 hover:bg-[#182229] active:bg-[#182229] transition text-left cursor-pointer"
+                >
+                  <Pin className={`w-4 h-4 ${isPinned ? 'text-amber-400' : 'text-[#00a884]'}`} />
+                  <span>{isPinned ? 'Unpin message' : 'Pin message'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -1328,6 +1482,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   type="button"
                   onClick={() => {
                     navigator.clipboard.writeText(message.text || '');
+                    setCopiedFeedback(true);
+                    setTimeout(() => setCopiedFeedback(false), 1400);
                     onCloseAnyMenu?.();
                   }}
                   className="w-full px-4 py-3 flex items-center gap-3 hover:bg-[#182229] active:bg-[#182229] transition text-left cursor-pointer"

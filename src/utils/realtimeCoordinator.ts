@@ -190,6 +190,9 @@ export class RealtimeCoordinator {
         reactions: r.reactions || [],
         callType: r.call_type,
         callStatus: r.call_status,
+        isEdited: !!r.is_edited,
+        editedAt: r.edited_at ? Number(r.edited_at) : undefined,
+        isForwarded: !!r.is_forwarded,
       }));
     } catch (e) {
       console.warn('Fetch messages from Supabase notice:', e);
@@ -263,6 +266,7 @@ export class RealtimeCoordinator {
           memberHistoryRestricted: r.member_history_restricted || {},
           lastMessage: r.last_message,
           unreadCount: r.unread_count || {},
+          pinnedMessage: r.pinned_message || null,
           createdAt: Number(r.created_at || Date.now()),
           updatedAt: Number(r.updated_at || Date.now()),
         };
@@ -365,6 +369,87 @@ export class RealtimeCoordinator {
   public static async toggleStarMessage(messageId: string, starredBy: string[]): Promise<void> {
     try {
       await supabase.from('messages').update({ starred_by: starredBy }).eq('id', messageId);
+    } catch {}
+  }
+
+  /**
+   * Edit message text across Supabase, RTDB, Firestore & Realtime Broadcast
+   */
+  public static async editMessage(chatId: string, messageId: string, newText: string, editedAt: number): Promise<void> {
+    try {
+      const { error } = await supabase
+        .from('messages')
+        .update({ text: newText, is_edited: true, edited_at: editedAt })
+        .eq('id', messageId);
+      if (error) {
+        await supabase.from('messages').update({ text: newText }).eq('id', messageId);
+      }
+    } catch {}
+
+    try {
+      const rtdbMsgRef = ref(rtdb, `live_chats/${chatId}/messages/${messageId}`);
+      await set(ref(rtdb, `live_chats/${chatId}/messages/${messageId}/text`), newText);
+      await set(ref(rtdb, `live_chats/${chatId}/messages/${messageId}/isEdited`), true);
+      await set(ref(rtdb, `live_chats/${chatId}/messages/${messageId}/editedAt`), editedAt);
+      void rtdbMsgRef;
+    } catch {}
+
+    try {
+      await updateDoc(doc(db, 'chats', chatId, 'messages', messageId), {
+        text: newText,
+        isEdited: true,
+        editedAt,
+      });
+    } catch {}
+
+    try {
+      const channel = supabase.channel(`room:${chatId}`);
+      await channel.send({
+        type: 'broadcast',
+        event: 'message_edited',
+        payload: { messageId, text: newText, isEdited: true, editedAt },
+      });
+    } catch {}
+  }
+
+  /**
+   * Mark messages as read in Supabase & broadcast read receipt
+   */
+  public static async markMessagesAsRead(chatId: string, messageIds: string[]): Promise<void> {
+    if (!messageIds.length) return;
+    try {
+      await supabase.from('messages').update({ status: 'read' }).in('id', messageIds);
+      const channel = supabase.channel(`room:${chatId}`);
+      await channel.send({
+        type: 'broadcast',
+        event: 'messages_read',
+        payload: { messageIds },
+      });
+    } catch {}
+  }
+
+  /**
+   * Pin or unpin a message in a chat across Supabase, Firestore & Realtime Broadcast
+   */
+  public static async pinChatMessage(chatId: string, pinnedMessage: any | null): Promise<void> {
+    try {
+      await supabase.from('chats').update({ pinned_message: pinnedMessage, updated_at: Date.now() }).eq('id', chatId);
+    } catch {}
+
+    try {
+      await updateDoc(doc(db, 'chats', chatId), {
+        pinnedMessage: pinnedMessage || null,
+        updatedAt: Date.now(),
+      });
+    } catch {}
+
+    try {
+      const channel = supabase.channel(`room:${chatId}`);
+      await channel.send({
+        type: 'broadcast',
+        event: 'chat_pinned_message',
+        payload: { chatId, pinnedMessage },
+      });
     } catch {}
   }
 
@@ -530,6 +615,8 @@ export class RealtimeCoordinator {
                 deletedForUsers: r.deleted_for_users,
                 starredBy: r.starred_by,
                 status: r.status,
+                ...(r.is_edited !== undefined ? { isEdited: !!r.is_edited } : {}),
+                ...(r.edited_at !== undefined ? { editedAt: Number(r.edited_at) } : {}),
               });
             }
             return;
@@ -559,6 +646,9 @@ export class RealtimeCoordinator {
             reactions: r.reactions || [],
             callType: r.call_type,
             callStatus: r.call_status,
+            isEdited: !!r.is_edited,
+            editedAt: r.edited_at ? Number(r.edited_at) : undefined,
+            isForwarded: !!r.is_forwarded,
           });
         }
       )
@@ -606,6 +696,34 @@ export class RealtimeCoordinator {
           onMessageUpdate({
             id: '__chat_cleared__',
             isChatCleared: true,
+          });
+        }
+      })
+      .on('broadcast', { event: 'message_edited' }, (payload: any) => {
+        if (onMessageUpdate && payload.payload?.messageId) {
+          onMessageUpdate({
+            id: payload.payload.messageId,
+            text: payload.payload.text,
+            isEdited: true,
+            editedAt: payload.payload.editedAt,
+          });
+        }
+      })
+      .on('broadcast', { event: 'messages_read' }, (payload: any) => {
+        if (onMessageUpdate && Array.isArray(payload.payload?.messageIds)) {
+          for (const mid of payload.payload.messageIds) {
+            onMessageUpdate({
+              id: mid,
+              status: 'read',
+            });
+          }
+        }
+      })
+      .on('broadcast', { event: 'chat_pinned_message' }, (payload: any) => {
+        if (onMessageUpdate && payload.payload) {
+          onMessageUpdate({
+            id: '__pinned_message_update__',
+            pinnedMessageUpdate: payload.payload.pinnedMessage || null,
           });
         }
       })

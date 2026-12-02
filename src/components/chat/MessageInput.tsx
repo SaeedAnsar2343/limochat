@@ -18,7 +18,9 @@ import {
   Reply,
   Lock,
   AtSign,
-  ArrowRight
+  ArrowRight,
+  Pencil,
+  Check
 } from 'lucide-react';
 import { QuotedMessage, MessageType, Message, UserProfile } from '../../types';
 import { VoiceRecorder } from './VoiceRecorder';
@@ -34,6 +36,12 @@ import { db } from '../../firebase/config';
 interface MessageInputProps {
   replyingTo: QuotedMessage | null;
   onClearReply: () => void;
+  editingMessage?: Message | null;
+  onCancelEdit?: () => void;
+  onSaveEdit?: (messageId: string, newText: string) => Promise<void>;
+  onRequestEditLast?: () => void;
+  externalDroppedFile?: File | null;
+  onClearExternalDroppedFile?: () => void;
   onSendMessage: (text: string, type?: MessageType, mediaUrl?: string, extra?: Partial<Message>) => Promise<void>;
   onTyping: (isTyping: boolean) => void;
 }
@@ -41,6 +49,12 @@ interface MessageInputProps {
 export const MessageInput: React.FC<MessageInputProps> = ({
   replyingTo,
   onClearReply,
+  editingMessage = null,
+  onCancelEdit,
+  onSaveEdit,
+  onRequestEditLast,
+  externalDroppedFile = null,
+  onClearExternalDroppedFile,
   onSendMessage,
   onTyping,
 }) => {
@@ -99,7 +113,35 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const typingTimeoutRef = useRef<any>(null);
+
+  // Sync text when entering / exiting message edit mode
+  useEffect(() => {
+    if (editingMessage) {
+      setInputText(editingMessage.text || '');
+      setTimeout(() => inputRef.current?.focus(), 60);
+    }
+  }, [editingMessage?.id]);
+
+  // Handle drag-and-drop files passed from ChatWindow
+  useEffect(() => {
+    if (!externalDroppedFile) return;
+    const file = externalDroppedFile;
+    const reader = new FileReader();
+    const isVideo = file.type.startsWith('video');
+    const isImage = file.type.startsWith('image');
+    reader.onloadend = () => {
+      setPendingMediaPreview({
+        name: file.name,
+        size: file.size,
+        type: isVideo ? 'video' : isImage ? 'image' : 'file',
+        dataUrl: reader.result as string,
+      });
+      onClearExternalDroppedFile?.();
+    };
+    reader.readAsDataURL(file);
+  }, [externalDroppedFile]);
 
   // Auto-focus input when a chat is opened on desktop / web
   useEffect(() => {
@@ -223,6 +265,14 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     setShowEmojiPicker(false);
     setShowAttachMenu(false);
     setShowMentionList(false);
+
+    if (editingMessage && onSaveEdit) {
+      await onSaveEdit(editingMessage.id, text);
+      onCancelEdit?.();
+      onTyping(false);
+      return;
+    }
+
     await onSendMessage(text, 'text');
     onTyping(false);
   };
@@ -247,8 +297,24 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (showMentionList && e.key === 'Escape') {
-      setShowMentionList(false);
+    if (e.key === 'Escape') {
+      if (showMentionList) {
+        setShowMentionList(false);
+        return;
+      }
+      if (editingMessage && onCancelEdit) {
+        setInputText('');
+        onCancelEdit();
+        return;
+      }
+      if (replyingTo) {
+        onClearReply();
+        return;
+      }
+    }
+    if (e.key === 'ArrowUp' && !inputText && !editingMessage && onRequestEditLast) {
+      e.preventDefault();
+      onRequestEditLast();
       return;
     }
     if (enterIsSend && e.key === 'Enter' && !e.shiftKey) {
@@ -259,6 +325,32 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       }
       e.preventDefault();
       handleSend();
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file') {
+        const file = item.getAsFile();
+        if (!file) continue;
+        e.preventDefault();
+        const reader = new FileReader();
+        const isVideo = file.type.startsWith('video');
+        const isImage = file.type.startsWith('image');
+        reader.onloadend = () => {
+          setPendingMediaPreview({
+            name: file.name || `pasted-${Date.now()}.png`,
+            size: file.size,
+            type: isVideo ? 'video' : isImage ? 'image' : 'file',
+            dataUrl: reader.result as string,
+          });
+        };
+        reader.readAsDataURL(file);
+        break;
+      }
     }
   };
 
@@ -325,7 +417,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     <div className="px-2.5 sm:px-4 py-2 sm:py-2.5 pb-safe bg-[#182229]/90 dark:bg-[#182229]/90 backdrop-blur-2xl backdrop-saturate-150 border-t border-white/[0.1] flex flex-col gap-2 relative message-input-bar shadow-[0_-8px_32px_rgba(0,0,0,0.35)] transition-all">
       {/* Quoted Message Preview (Drag-to-reply or quote) */}
       {replyingTo && (
-        <div className="bg-[#111b21]/90 backdrop-blur-md border-l-4 border-[#00a884] rounded-r-2xl p-2.5 flex items-start justify-between animate-fade-in text-xs shadow-lg">
+        <div className="bg-[#111b21]/90 backdrop-blur-md border-l-4 border-[#00a884] rounded-r-2xl p-2.5 flex items-start justify-between animate-slide-up text-xs shadow-lg">
           <div className="flex items-start gap-2.5 min-w-0">
             <Reply className="w-4 h-4 text-[#00a884] flex-shrink-0 mt-0.5" />
             <div className="min-w-0">
@@ -341,6 +433,34 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             onClick={onClearReply}
             className="p-1 rounded-full text-[#8696a0] hover:text-white hover:bg-white/10 transition cursor-pointer"
             title="Cancel reply"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Editing Message Preview Banner */}
+      {editingMessage && (
+        <div className="bg-[#111b21]/95 backdrop-blur-md border-l-4 border-emerald-400 rounded-r-2xl p-2.5 flex items-start justify-between animate-slide-up text-xs shadow-lg">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Pencil className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <span className="font-semibold text-emerald-300 truncate block">
+                Editing message
+              </span>
+              <p className="text-[#8696a0] truncate mt-0.5 max-w-sm">
+                {editingMessage.text}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setInputText('');
+              onCancelEdit?.();
+            }}
+            className="p-1 rounded-full text-[#8696a0] hover:text-white hover:bg-white/10 transition cursor-pointer"
+            title="Cancel editing (Esc)"
           >
             <X className="w-4 h-4" />
           </button>
@@ -497,6 +617,19 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 </button>
 
                 <button
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-gray-100 dark:hover:bg-white/[0.08] text-xs text-gray-800 dark:text-[#d1d7db] hover:text-gray-900 dark:hover:text-white transition font-medium text-left cursor-pointer group"
+                >
+                  <div className="p-2 rounded-xl bg-rose-500/20 text-rose-500 dark:text-rose-400 group-hover:scale-105 transition-transform">
+                    <Camera className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="font-semibold">Camera</div>
+                    <div className="text-[10px] text-gray-500 dark:text-[#8696a0]">Take a quick photo</div>
+                  </div>
+                </button>
+
+                <button
                   onClick={() => fileInputRef.current?.click()}
                   className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-gray-100 dark:hover:bg-white/[0.08] text-xs text-gray-800 dark:text-[#d1d7db] hover:text-gray-900 dark:hover:text-white transition font-medium text-left cursor-pointer group"
                 >
@@ -525,6 +658,14 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         />
         <input
           type="file"
+          ref={cameraInputRef}
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={handleImageSelect}
+        />
+        <input
+          type="file"
           ref={fileInputRef}
           accept=".pdf,.doc,.docx,.txt,.zip"
           className="hidden"
@@ -539,20 +680,26 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             value={inputText}
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
-            placeholder="Type a message..."
+            onPaste={handlePaste}
+            placeholder={editingMessage ? 'Edit your message...' : 'Type a message...'}
             className="w-full bg-transparent border-0 outline-0 ring-0 focus:outline-none focus:ring-0 p-0 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-[#8696a0] text-sm sm:text-base message-input-field"
           />
         </div>
 
-        {/* Voice Note or Send Button (Branded, High Contrast, Always Visible) */}
-        {inputText.trim() ? (
+        {/* Voice Note or Send / Save-Edit Button (Branded, High Contrast, Always Visible) */}
+        {inputText.trim() || editingMessage ? (
           <button
             onClick={handleSend}
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-gradient-to-tr from-[#00a884] via-[#05c49b] to-[#14e2b0] hover:brightness-110 active:scale-90 text-white transition-all shadow-[0_2px_12px_rgba(0,168,132,0.5)] cursor-pointer flex items-center justify-center flex-shrink-0 animate-scale-in touch-manipulation group"
-            title="Send Message"
-            aria-label="Send message"
+            disabled={!inputText.trim()}
+            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-gradient-to-tr from-[#00a884] via-[#05c49b] to-[#14e2b0] hover:brightness-110 active:scale-90 disabled:opacity-40 text-white transition-all shadow-[0_2px_12px_rgba(0,168,132,0.5)] cursor-pointer flex items-center justify-center flex-shrink-0 animate-scale-in touch-manipulation group"
+            title={editingMessage ? 'Save Changes' : 'Send Message'}
+            aria-label={editingMessage ? 'Save edited message' : 'Send message'}
           >
-            <Send className="w-4 h-4 sm:w-5 sm:h-5 ml-0.5 group-hover:translate-x-0.5 transition-transform text-white" />
+            {editingMessage ? (
+              <Check className="w-5 h-5 text-white stroke-[2.5]" />
+            ) : (
+              <Send className="w-4 h-4 sm:w-5 sm:h-5 ml-0.5 group-hover:translate-x-0.5 transition-transform text-white" />
+            )}
           </button>
         ) : (
           <button
